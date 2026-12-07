@@ -1443,7 +1443,7 @@ function renderPhotoGallery(job, photos, galleryGrid, searchValue = "") {
         renderPhotoGallery(job, refreshedPhotos, galleryGrid, searchValue);
       });
 
-      deleteActions.appendChild(deleteButton);
+      actions.appendChild(deleteButton);
       card.appendChild(actions);
     }
 
@@ -1773,7 +1773,7 @@ function renderDiagnosticFileList(job, files, listBody) {
         const refreshedFiles = await fetchDiagnosticFiles(job.id);
         renderDiagnosticFileList(job, refreshedFiles, listBody);
       });
-      deleteActions.appendChild(deleteButton);
+      actions.appendChild(deleteButton);
     }
 
     card.append(top, description, date, actions);
