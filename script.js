@@ -10,6 +10,8 @@ const topbarUser = document.getElementById("topbar-user");
 const topbarUserName = document.getElementById("topbar-user-name");
 const topbarUserEmail = document.getElementById("topbar-user-email");
 const openSettingsButton = document.getElementById("open-settings-button");
+const dashboardJobs = document.getElementById("dashboard-jobs");
+const dashboardJobsMessage = document.getElementById("dashboard-jobs-message");
 const dashboardGreeting = document.getElementById("dashboard-greeting");
 const jobCount = document.getElementById("job-count");
 const dashboardSection = document.getElementById("dashboard");
@@ -881,6 +883,7 @@ function updateAuthUI(user) {
 
   if (!isLoggedIn) {
     setMainView("main");
+    dashboardJobs.replaceChildren();
     jobsSummaryList.innerHTML = "";
     jobDetailContent.innerHTML = "";
     jobsBrowser.hidden = true;
@@ -1440,7 +1443,7 @@ function renderPhotoGallery(job, photos, galleryGrid, searchValue = "") {
         renderPhotoGallery(job, refreshedPhotos, galleryGrid, searchValue);
       });
 
-      actions.appendChild(deleteButton);
+      deleteActions.appendChild(deleteButton);
       card.appendChild(actions);
     }
 
@@ -1468,6 +1471,7 @@ function createPhotoSection(job) {
 
   const uploadMessage = document.createElement("p");
   uploadMessage.className = "form-message";
+  uploadMessage.setAttribute("role", "status");
 
   if (canUploadPhotos(job)) {
     const uploadGrid = document.createElement("div");
@@ -1511,12 +1515,39 @@ function createPhotoSection(job) {
     uploadButton.className = "button button--primary button--small";
     uploadButton.type = "button";
     uploadButton.textContent = "Upload Photos";
+    uploadButton.disabled = true;
+
+    const queue = document.createElement("ul");
+    queue.className = "photo-queue field--full";
+    queue.setAttribute("aria-label", "Selected photos");
+    queue.hidden = true;
+    uploadGrid.appendChild(queue);
+    let pendingPhotos = [];
+
+    function renderPhotoQueue() {
+      queue.replaceChildren(...pendingPhotos.map((file) => {
+        const row = document.createElement("li");
+        row.textContent = file.name;
+        return row;
+      }));
+      queue.hidden = pendingPhotos.length === 0;
+      uploadButton.disabled = pendingPhotos.length === 0;
+    }
+
+    fileInput.addEventListener("change", () => {
+      pendingPhotos = Array.from(fileInput.files);
+      renderPhotoQueue();
+      if (pendingPhotos.length) dropbox.scrollIntoView({ block: "nearest" });
+      setMessage(uploadMessage, pendingPhotos.length
+        ? `${pendingPhotos.length} photo${pendingPhotos.length === 1 ? "" : "s"} selected.`
+        : "");
+    });
 
     uploadActions.append(uploadMessage, uploadButton);
     dropbox.append(uploadActions);
 
     uploadButton.addEventListener("click", async () => {
-      const files = Array.from(fileInput.files || []);
+      const files = [...pendingPhotos];
       const description = descriptionInput.value.trim();
 
       if (files.length === 0) {
@@ -1539,11 +1570,13 @@ function createPhotoSection(job) {
 
       uploadButton.disabled = true;
       uploadButton.textContent = "Uploading...";
+      fileInput.disabled = true;
+      descriptionInput.disabled = true;
 
       try {
         for (let index = 0; index < files.length; index += 1) {
           const file = files[index];
-          setMessage(uploadMessage, `Uploading ${index + 1} of ${files.length}...`);
+          setMessage(uploadMessage, `Uploading ${index + 1} of ${files.length}: ${file.name}`);
 
           const filePath = `${job.id}/${currentUser.id}/${Date.now()}-${index}-${sanitizeFileName(file.name)}`;
 
@@ -1576,15 +1609,18 @@ function createPhotoSection(job) {
               `Photo record failed: ${insertError.message}`,
               "error"
             );
+            const { error: cleanupError } = await supabaseClient.storage
+              .from("job_photos")
+              .remove([filePath]);
+            if (cleanupError) console.error("Photo upload cleanup error", cleanupError);
             throw insertError;
           }
+
+          pendingPhotos.shift();
         }
 
-        fileInput.value = "";
         descriptionInput.value = "";
-        setMessage(uploadMessage, "Photos uploaded successfully.", "success");
-        const refreshedPhotos = await fetchJobPhotos(job.id);
-        renderPhotoGallery(job, refreshedPhotos, galleryGridBody, searchInput.value);
+        setMessage(uploadMessage, `${files.length} photo${files.length === 1 ? "" : "s"} uploaded successfully.`, "success");
       } catch (error) {
         console.error("Photo upload error", error);
         const message = error instanceof Error ? error.message : "Photo upload failed.";
@@ -1592,8 +1628,15 @@ function createPhotoSection(job) {
           setMessage(uploadMessage, `Unable to upload photos: ${message}`, "error");
         }
       } finally {
-        uploadButton.disabled = false;
+        fileInput.value = "";
+        fileInput.disabled = false;
+        descriptionInput.disabled = false;
         uploadButton.textContent = "Upload Photos";
+        renderPhotoQueue();
+        if (pendingPhotos.length < files.length) {
+          const refreshedPhotos = await fetchJobPhotos(job.id);
+          renderPhotoGallery(job, refreshedPhotos, galleryGridBody, searchInput.value);
+        }
       }
     });
   } else {
@@ -1730,7 +1773,7 @@ function renderDiagnosticFileList(job, files, listBody) {
         const refreshedFiles = await fetchDiagnosticFiles(job.id);
         renderDiagnosticFileList(job, refreshedFiles, listBody);
       });
-      actions.appendChild(deleteButton);
+      deleteActions.appendChild(deleteButton);
     }
 
     card.append(top, description, date, actions);
@@ -2411,8 +2454,7 @@ function createJobDetail(job) {
   detailsTitle.textContent = "Job Details";
   detailsSection.append(
     detailsTitle,
-    createMetaItem("Customer", job.customer || "Not provided"),
-    createMetaItem("Quick Notes", job.quick_notes || "Not provided")
+    createMetaItem("Customer", job.customer || "Not provided")
   );
 
   const threeCSection = document.createElement("section");
@@ -2472,6 +2514,17 @@ function createJobDetail(job) {
     copyReport(job);
   });
 
+  const photoSection = createPhotoSection(job);
+  if (canUploadPhotos(job)) {
+    const photoButton = document.createElement("button");
+    photoButton.type = "button";
+    photoButton.className = "button button--primary button--small";
+    photoButton.textContent = "Add Photo";
+    photoButton.addEventListener("click", () => {
+      photoSection.querySelector('input[type="file"]').click();
+    });
+    actions.appendChild(photoButton);
+  }
   actions.append(viewButton, copyButton);
 
   const editSection = createEditSection(job);
@@ -2487,6 +2540,8 @@ function createJobDetail(job) {
   }
 
   const deleteConfirmation = createDeleteConfirmation(job);
+  const deleteActions = document.createElement("div");
+  deleteActions.className = "job-item__actions";
   if (canDeleteJob(job)) {
     const deleteButton = document.createElement("button");
     deleteButton.className = "button button--ghost button--small";
@@ -2495,28 +2550,53 @@ function createJobDetail(job) {
     deleteButton.addEventListener("click", () => {
       deleteConfirmation.hidden = false;
     });
-    actions.appendChild(deleteButton);
+    deleteActions.appendChild(deleteButton);
   }
 
   article.append(
     top,
+    actions,
+    ...(editSection ? [editSection] : []),
     meta,
     detailSections,
-    createPhotoSection(job),
+    photoSection,
     createDiagnosticSection(job),
-    actions,
     createCrewSection(job)
   );
 
-  if (editSection) {
-    article.appendChild(editSection);
-  }
-
   if (canDeleteJob(job)) {
-    article.appendChild(deleteConfirmation);
+    article.append(deleteActions, deleteConfirmation);
   }
 
   return article;
+}
+
+function openJobDetail(job) {
+  jobsBrowser.hidden = false;
+  selectedJobId = job.id;
+  jobDetailTitle.textContent = job.title || "Job Details";
+  jobDetailContent.replaceChildren(createJobDetail(job));
+  jobDetailView.hidden = false;
+  reportPreview.hidden = true;
+  jobDetailView.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function renderDashboardJobs(jobs) {
+  const activeJobs = jobs.filter((job) => job.status !== "Completed");
+  const completedJobs = jobs.filter((job) => job.status === "Completed");
+  const shortcuts = [...activeJobs, ...completedJobs].slice(0, 5);
+  dashboardJobs.replaceChildren(...shortcuts.map((job) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "dashboard-job";
+    const title = document.createElement("strong");
+    title.textContent = job.title || "Untitled job";
+    const details = document.createElement("span");
+    details.textContent = [job.machine, job.work_order, job.status].filter(Boolean).join(" · ");
+    button.append(title, details);
+    button.addEventListener("click", () => openJobDetail(job));
+    return button;
+  }));
 }
 
 function createJobSummaryRow(job) {
@@ -2546,36 +2626,35 @@ function createJobSummaryRow(job) {
   viewButton.className = "button button--secondary button--small";
   viewButton.type = "button";
   viewButton.textContent = "View Job";
-  viewButton.addEventListener("click", () => {
-    selectedJobId = job.id;
-    jobDetailTitle.textContent = job.title || "Job Details";
-    jobDetailContent.innerHTML = "";
-    jobDetailContent.appendChild(createJobDetail(job));
-    jobDetailView.hidden = false;
-    reportPreview.hidden = true;
-    jobDetailView.scrollIntoView({ behavior: "smooth", block: "start" });
-  });
+  viewButton.addEventListener("click", () => openJobDetail(job));
   actionWrap.appendChild(viewButton);
 
   row.append(date, title, summary, actionWrap);
   return row;
 }
 
+function setJobsLoadStatus(message, type = "") {
+  setMessage(jobsMessage, message, type);
+  setMessage(dashboardJobsMessage, message, type);
+}
+
 async function loadJobs() {
   const requestId = ++jobsLoadRequestId;
 
   if (!currentUser) {
+    dashboardJobs.replaceChildren();
     jobsSummaryList.innerHTML = "";
     jobDetailContent.innerHTML = "";
     jobDetailView.hidden = true;
     reportPreview.hidden = true;
     visibleJobs = [];
     jobCount.textContent = "0";
-    setMessage(jobsMessage, "Sign in to load jobs.");
+    setJobsLoadStatus("Sign in to load jobs.");
     return;
   }
 
-  setMessage(jobsMessage, "Loading jobs...");
+  dashboardJobs.replaceChildren();
+  setJobsLoadStatus("Loading jobs...");
   jobsSummaryList.innerHTML = "";
   jobDetailContent.innerHTML = "";
   jobDetailView.hidden = true;
@@ -2594,7 +2673,7 @@ async function loadJobs() {
       return;
     }
     jobCount.textContent = "0";
-    setMessage(jobsMessage, `Unable to load jobs: ${ownedError.message}`, "error");
+    setJobsLoadStatus(`Unable to load jobs: ${ownedError.message}`, "error");
     return;
   }
 
@@ -2608,7 +2687,7 @@ async function loadJobs() {
       return;
     }
     jobCount.textContent = "0";
-    setMessage(jobsMessage, `Unable to load crew jobs: ${membershipError.message}`, "error");
+    setJobsLoadStatus(`Unable to load crew jobs: ${membershipError.message}`, "error");
     return;
   }
 
@@ -2650,7 +2729,7 @@ async function loadJobs() {
         return;
       }
       jobCount.textContent = "0";
-      setMessage(jobsMessage, `Unable to load crew jobs: ${crewJobsError.message}`, "error");
+      setJobsLoadStatus(`Unable to load crew jobs: ${crewJobsError.message}`, "error");
       return;
     }
 
@@ -2696,7 +2775,7 @@ async function loadJobs() {
     jobCount.textContent = "0";
     jobsSummaryList.innerHTML = "";
     visibleJobs = [];
-    setMessage(jobsMessage, "No jobs found yet. Create your first job or join a crew.");
+    setJobsLoadStatus("No jobs found yet. Create your first job or join a crew.");
     return;
   }
 
@@ -2711,7 +2790,7 @@ async function loadJobs() {
       return;
     }
     jobCount.textContent = "0";
-    setMessage(jobsMessage, `Unable to load crew details: ${crewRowsError.message}`, "error");
+    setJobsLoadStatus(`Unable to load crew details: ${crewRowsError.message}`, "error");
     return;
   }
 
@@ -2736,6 +2815,8 @@ async function loadJobs() {
 
   jobsSummaryList.innerHTML = "";
   visibleJobs = uniqueJobs;
+  renderDashboardJobs(uniqueJobs);
+  setMessage(dashboardJobsMessage, "");
   jobCount.textContent = String(uniqueJobs.length);
   setMessage(
     jobsMessage,
