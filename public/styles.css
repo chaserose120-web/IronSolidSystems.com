@@ -1232,6 +1232,28 @@ textarea,
   background: var(--note-bg);
 }
 
+.photo-card__preview {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+}
+
+.photo-card__editor {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.photo-card__editor input {
+  font-size: 1rem;
+}
+
+.photo-card .form-message:empty {
+  display: none;
+}
+
 .photo-card__thumb {
   width: 100%;
   aspect-ratio: 4 / 3;
@@ -1245,6 +1267,7 @@ textarea,
   margin: 0;
   color: var(--muted-text);
   line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 .photo-card__date {
@@ -1259,37 +1282,45 @@ textarea,
 }
 
 .photo-modal {
-  position: fixed;
-  inset: 0;
-  z-index: 30;
-  display: grid;
-  place-items: center;
-  padding: 1rem;
-}
-
-.photo-modal__backdrop {
-  position: absolute;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.72);
-}
-
-.photo-modal__dialog {
-  position: relative;
-  width: min(100%, 960px);
-  max-height: 90vh;
+  width: min(calc(100% - 2rem), 960px);
+  max-height: 90dvh;
   padding: 1rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--panel-elevated);
+  color: inherit;
   box-shadow: var(--shadow);
+}
+
+.photo-modal::backdrop {
+  background: rgba(0, 0, 0, 0.72);
 }
 
 .photo-modal__image {
   display: block;
   width: 100%;
-  max-height: calc(90vh - 6rem);
+  max-height: 60dvh;
   object-fit: contain;
   border-radius: var(--radius-md);
+}
+
+.photo-modal__footer {
+  display: grid;
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+}
+
+.photo-modal__navigation {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 0.5rem;
+  text-align: center;
+}
+
+.photo-card__actions .button,
+.photo-modal__navigation .button {
+  min-height: 44px;
 }
 
 [hidden] {

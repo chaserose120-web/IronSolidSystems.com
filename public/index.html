@@ -868,23 +868,23 @@
       </main>
     </div>
 
-    <div class="photo-modal" id="photo-modal" hidden>
-      <div class="photo-modal__backdrop" id="photo-modal-backdrop"></div>
-      <div class="photo-modal__dialog" role="dialog" aria-modal="true" aria-labelledby="photo-modal-title">
-        <div class="panel__header">
-          <h4 id="photo-modal-title">Photo Preview</h4>
-          <button
-            class="button button--ghost button--small"
-            type="button"
-            id="close-photo-modal"
-          >
-            Close
-          </button>
-        </div>
-
-        <img class="photo-modal__image" id="photo-modal-image" alt="Job photo preview" />
+    <dialog class="photo-modal" id="photo-modal" aria-labelledby="photo-modal-title">
+      <div class="panel__header">
+        <h4 id="photo-modal-title">Photo Preview</h4>
+        <button class="button button--ghost button--small" type="button" id="close-photo-modal" autofocus>
+          Close
+        </button>
       </div>
-    </div>
+      <img class="photo-modal__image" id="photo-modal-image" alt="Job photo preview" />
+      <div class="photo-modal__footer">
+        <p class="photo-card__description" id="photo-modal-description"></p>
+        <div class="photo-modal__navigation" aria-label="Photo navigation" role="group">
+          <button class="button button--secondary button--small" type="button" id="previous-photo">Previous</button>
+          <span id="photo-position" role="status"></span>
+          <button class="button button--secondary button--small" type="button" id="next-photo">Next</button>
+        </div>
+      </div>
+    </dialog>
 
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="supabase-config.js"></script>
