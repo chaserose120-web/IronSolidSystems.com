@@ -14,7 +14,7 @@ const dashboardJobs = document.getElementById("dashboard-jobs");
 const dashboardJobsMessage = document.getElementById("dashboard-jobs-message");
 const dashboardGreeting = document.getElementById("dashboard-greeting");
 const jobCount = document.getElementById("job-count");
-const workspaceTabs = document.getElementById("workspace-tabs");
+const workspaceTabs = document.querySelectorAll(".workspace-tabs");
 const workspaceFolders = document.getElementById("workspace-folders");
 const jobsBrowserTitle = document.getElementById("jobs-browser-title");
 const clearFolderFilter = document.getElementById("clear-folder-filter");
@@ -147,6 +147,8 @@ const JOB_FIELDS_SELECT = [
   "cause",
   "correction",
   "quick_notes",
+  "diagnostic_log",
+  "diagnostic_revision",
   "job_workspace",
   "machine_folder_id",
   "machine_folder_name",
@@ -1277,22 +1279,27 @@ function buildJobReport(job, selectedSegment) {
   ].join("\n");
 }
 
-function showReportPreview(job, segment) {
-  const reportText = buildJobReport(job, segment);
-  reportPreviewTitle.textContent = segment
-    ? `Copy Ready Report: ${segmentLabel(segment)}`
-    : `Copy Ready Report: ${job.title || "Untitled job"}`;
+function showTextReport(title, reportText, copyLabel) {
+  reportPreviewTitle.textContent = title;
   const copyButton = document.getElementById("copy-preview-report");
-  copyButton.textContent = segment ? `Copy Segment ${segment.number} Report` : "Copy Report";
-  copyButton.onclick = () => copyReport(job, segment, copyButton);
+  copyButton.textContent = copyLabel;
+  copyButton.onclick = () => copyTextReport(reportText, copyButton);
   reportPreviewContent.textContent = reportText;
   reportPreview.hidden = false;
   reportPreview.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
-async function copyReport(job, segment, button) {
-  const reportText = buildJobReport(job, segment);
+function showReportPreview(job, segment) {
+  const title = segment ? segmentLabel(segment) : job.title || "Untitled job";
+  showTextReport(`Copy Ready Report: ${title}`, buildJobReport(job, segment),
+    segment ? `Copy Segment ${segment.number} Report` : "Copy Report");
+}
 
+function copyReport(job) {
+  return copyTextReport(buildJobReport(job));
+}
+
+async function copyTextReport(reportText, button) {
   try {
     await navigator.clipboard.writeText(reportText);
     setMessage(jobsMessage, "Copied to clipboard.", "success");
@@ -2876,6 +2883,356 @@ function createDeleteConfirmation(job) {
   return box;
 }
 
+const DIAGNOSTIC_TYPES = {
+  symptom: { label: "Symptom", list: "Symptoms" },
+  finding: { label: "Confirmed Finding", list: "Confirmed Findings" },
+  hypothesis: { label: "Hypothesis", list: "Hypotheses",
+    statuses: ["Open", "Needs review", "Confirmed", "Ruled out"] },
+  test: { label: "Test", list: "Tests", statuses: ["Planned", "Pass", "Fail", "Inconclusive"] },
+  action: { label: "Next Action", list: "Next Actions",
+    statuses: ["Open", "In progress", "Blocked", "Completed"] },
+  repair: { label: "Repair / Root Cause", list: "Repair History" },
+  reset: { label: "Diagnostic Reset", list: "Diagnostic Resets" },
+  handover: { label: "Handover Note", list: "Handover Notes" }
+};
+
+const DIAGNOSTIC_FIELDS = {
+  test: [
+    ["reading", "Measured Value / Unit"],
+    ["expected", "Expected Range / Specification"],
+    ["conditions", "Test Conditions"],
+    ["reference", "Procedure / SIS Reference"]
+  ],
+  hypothesis: [["next_check", "How to Prove or Rule It Out"]],
+  action: [["next_check", "Next Step / Follow-up"]],
+  repair: [["verification", "Post-Repair Verification"]]
+};
+
+function diagnosticEntries(job, scope = "all") {
+  const entries = job.diagnostic_log || [];
+  return scope === "all" ? entries : entries.filter((entry) => (entry.segment || "") === scope);
+}
+
+function diagnosticScopeLabel(job, scope) {
+  if (scope === "all") return "Entire Work Order";
+  if (!scope) return "Work Order Overview";
+  const segment = (job.segments || []).find((item) => String(item.number) === scope);
+  return segment ? segmentLabel(segment) : `Segment ${scope} (previous entry)`;
+}
+
+function diagnosticEntryLines(job, entry) {
+  const details = [
+    ["Scope", diagnosticScopeLabel(job, entry.segment)],
+    ["Status", entry.status],
+    ["Priority", entry.priority],
+    ...((DIAGNOSTIC_FIELDS[entry.type] || []).map(([key, label]) => [label, entry[key]])),
+    ["Notes", entry.notes],
+    ["Evidence", entry.evidence?.map((item) => item.label).join(", ")]
+  ];
+  return [
+    `${DIAGNOSTIC_TYPES[entry.type].label}: ${entry.title}`,
+    `${formatServiceDate(entry.date)} · ${entry.technician}`,
+    ...details.filter(([, value]) => value).map(([label, value]) => `${label}: ${value}`)
+  ];
+}
+
+function buildDiagnosticReport(job, scope, handoverDate) {
+  const entries = diagnosticEntries(job, scope);
+  const heading = handoverDate ? "Diagnostic Handover" : "Diagnostic Report";
+  const sections = handoverDate ? [
+    ["Symptoms and Confirmed Findings", entries.filter((entry) => ["symptom", "finding"].includes(entry.type))],
+    ["Open Hypotheses", entries.filter((entry) =>
+      entry.type === "hypothesis" && ["Open", "Needs review"].includes(entry.status))],
+    ["Outstanding Checks and Actions", entries.filter((entry) =>
+      (entry.type === "test" && entry.status === "Planned") ||
+      (entry.type === "action" && entry.status !== "Completed"))],
+    ["Shift Activity and Handover Notes", entries.filter((entry) => entry.date === handoverDate)]
+  ] : Object.entries(DIAGNOSTIC_TYPES).map(([type, config]) =>
+    [config.list, entries.filter((entry) => entry.type === type)]);
+
+  return [
+    `IronSolidSystems · ${heading}`,
+    `Job: ${job.title || "Untitled job"}`,
+    `Work Order: ${formatReportValue(job.work_order)}`,
+    `Machine / Vehicle: ${formatReportValue(job.machine)}`,
+    `Serial / VIN: ${formatReportValue(job.serial)}`,
+    `Scope: ${diagnosticScopeLabel(job, scope)}`,
+    ...(handoverDate ? [`Shift Date: ${formatServiceDate(handoverDate)}`] : []),
+    ...sections.flatMap(([label, records]) => [
+      "", label,
+      ...(records.length ? records.flatMap((entry) => [...diagnosticEntryLines(job, entry), ""]) : ["No entries."])
+    ])
+  ].join("\n").trimEnd();
+}
+
+function applyDiagnosticEntry(entries, entry, existingId) {
+  const updated = entry.type === "reset" && !existingId
+    ? entries.map((item) => item.type === "hypothesis"
+      && item.segment === entry.segment && item.status === "Open"
+      ? { ...item, status: "Needs review" } : item)
+    : entries;
+  return existingId
+    ? updated.map((item) => item.id === existingId ? entry : item)
+    : [...updated, entry];
+}
+
+function diagnosticButton(label, action, primary = false) {
+  const button = document.createElement("button");
+  button.className = `button button--${primary ? "primary" : "secondary"} button--small`;
+  button.type = "button";
+  button.textContent = label;
+  button.addEventListener("click", action);
+  return button;
+}
+
+function createDiagnosticScopeField(label, name, job, all, value) {
+  const field = createSelectField(label, name, value, []);
+  const select = field.querySelector("select");
+  const options = new Set([
+    ...(all ? ["all"] : []), "",
+    ...(job.segments || []).map((item) => String(item.number)),
+    ...diagnosticEntries(job).map((item) => item.segment || "")
+  ]);
+  select.append(...Array.from(options, (scope) => new Option(diagnosticScopeLabel(job, scope), scope)));
+  select.value = options.has(value) ? value : "";
+  return field;
+}
+
+function createDiagnosticLog(job) {
+  const section = document.createElement("details");
+  section.className = "job-detail-section diagnostic-log";
+  const title = document.createElement("summary");
+  const scopeField = createDiagnosticScopeField("Diagnostic Scope", "diagnostic_scope", job, true, "all");
+  const scope = scopeField.querySelector("select");
+  const handoverDate = createInputField("Handover Date", "handover_date", getTodayDateInputValue(), "date");
+  const dateInput = handoverDate.querySelector("input");
+  const reportActions = document.createElement("div");
+  reportActions.className = "job-item__actions";
+  const diagnosticReport = () => showTextReport(
+    "Copy Ready Diagnostic Report", buildDiagnosticReport(job, scope.value), "Copy Diagnostic Report");
+  const handoverReport = () => {
+    if (!dateInput.reportValidity()) return;
+    showTextReport("Copy Ready Diagnostic Handover",
+      buildDiagnosticReport(job, scope.value, dateInput.value), "Copy Handover");
+  };
+  dateInput.required = true;
+  reportActions.append(diagnosticButton("View Diagnostic Report", diagnosticReport),
+    diagnosticButton("View Handover", handoverReport));
+
+  const status = document.createElement("p");
+  status.className = "form-message";
+  status.setAttribute("role", "status");
+  const editorArea = document.createElement("div");
+  const lists = document.createElement("div");
+  lists.className = "diagnostic-log__lists";
+  const filters = document.createElement("div");
+  filters.className = "form-grid";
+  filters.append(scopeField, handoverDate);
+  section.append(title, filters, reportActions, status, editorArea, lists);
+
+  const editable = canEditJob(job);
+  let openedEditor = null;
+  let saving = false;
+  if (editable) {
+    reportActions.prepend(diagnosticButton("Add Diagnostic Entry", () => openEditor(), true));
+  }
+
+  function render() {
+    const entries = diagnosticEntries(job, scope.value);
+    title.textContent = `Diagnostic Log · ${diagnosticEntries(job).length} entries`;
+    const groups = Object.entries(DIAGNOSTIC_TYPES).flatMap(([type, config]) => {
+      const records = entries.filter((entry) => entry.type === type);
+      if (!records.length) return [];
+      const group = document.createElement("section");
+      group.className = "diagnostic-log__group";
+      const heading = document.createElement("h6");
+      heading.textContent = config.list;
+      group.append(heading);
+      for (const entry of records.slice().reverse()) {
+        const article = document.createElement("article");
+        article.className = "diagnostic-log__entry";
+        const heading = document.createElement("strong");
+        heading.textContent = entry.title;
+        const body = document.createElement("p");
+        body.textContent = diagnosticEntryLines(job, entry).slice(1).join("\n");
+        article.append(heading, body);
+        if (editable) article.append(diagnosticButton("Edit Entry", () => openEditor(entry)));
+        group.append(article);
+      }
+      return [group];
+    });
+    const empty = document.createElement("p");
+    empty.className = "list-message";
+    empty.textContent = "No diagnostic entries in this scope.";
+    lists.replaceChildren(...(groups.length ? groups : [empty]));
+  }
+
+  async function saveEntries(next) {
+    const revision = job.diagnostic_revision;
+    const { data, error } = await supabaseClient.from("jobs")
+      .update({ diagnostic_log: next, diagnostic_revision: revision + 1 })
+      .eq("id", job.id)
+      .eq("diagnostic_revision", revision)
+      .select("diagnostic_revision")
+      .maybeSingle();
+    if (error) throw error;
+    if (!data) throw new Error("The log changed or your access changed. Copy any unsaved notes, then refresh the job.");
+    job.diagnostic_log = next;
+    job.diagnostic_revision = data.diagnostic_revision;
+    render();
+  }
+
+  function openEditor(existing) {
+    if (saving || (openedEditor && !window.confirm("Discard the changes in the open entry?"))) return;
+
+    const form = document.createElement("form");
+    form.className = "form-grid diagnostic-log__editor";
+    openedEditor = form;
+    const typeField = createSelectField("Entry Type", "type", "symptom", []);
+    const type = typeField.querySelector("select");
+    type.append(...Object.entries(DIAGNOSTIC_TYPES).map(([key, config]) => new Option(config.label, key)));
+    type.value = existing?.type || "symptom";
+    type.disabled = Boolean(existing);
+
+    const segment = createDiagnosticScopeField("Record Against", "segment", job, false,
+      existing?.segment ?? scope.value);
+    const headline = createInputField("Title", "title", existing?.title);
+    const date = createInputField("Date", "date", existing?.date || getTodayDateInputValue(), "date");
+    const technician = createInputField("Technician", "technician", existing?.technician || getDisplayName(currentUser));
+    const notes = createTextareaField("Notes", "notes", existing?.notes);
+    const changes = document.createElement("div");
+    changes.className = "form-grid field--full";
+    for (const field of [headline, date, technician]) field.querySelector("input").required = true;
+
+    const evidenceField = createSelectField("Evidence From Job Photos or Files", "evidence", "", []);
+    evidenceField.classList.add("field--full");
+    const evidence = evidenceField.querySelector("select");
+    evidence.multiple = true;
+    evidence.size = 3;
+    const knownEvidence = new Map((existing?.evidence || []).map((item) => [item.id, item]));
+    const selectedEvidence = new Set(knownEvidence.keys());
+    const evidenceMessage = document.createElement("p");
+    evidenceMessage.className = "form-message field--full";
+    function showEvidenceOptions() {
+      evidence.replaceChildren(...Array.from(knownEvidence.values(), (item) =>
+        new Option(item.label, item.id, false, selectedEvidence.has(item.id))));
+    }
+    showEvidenceOptions();
+
+    async function loadEvidence(event) {
+      const button = event.currentTarget;
+      button.disabled = true;
+      setMessage(evidenceMessage, "Loading job evidence…");
+      const results = await Promise.allSettled([
+        supabaseClient.from("photos").select("id, description, created_at").eq("job_id", job.id)
+          .order("created_at", { ascending: false }),
+        supabaseClient.from("diagnostic_files").select("id, file_name").eq("job_id", job.id)
+      ]);
+      for (const option of evidence.options) {
+        if (option.selected) selectedEvidence.add(option.value);
+        else selectedEvidence.delete(option.value);
+      }
+      let unavailable = false;
+      results.forEach((result, index) => {
+        if (result.status === "rejected" || result.value.error) {
+          unavailable = true;
+          return;
+        }
+        for (const row of result.value.data || []) {
+          const id = `${index ? "file" : "photo"}:${row.id}`;
+          const label = index ? `File: ${row.file_name}`
+            : `Photo: ${row.description || formatCreatedAt(row.created_at)}`;
+          knownEvidence.set(id, { id, label });
+        }
+      });
+      showEvidenceOptions();
+      button.disabled = false;
+      setMessage(evidenceMessage, unavailable ? "Some job evidence could not be loaded."
+        : knownEvidence.size ? "Select the photos or files to reference." : "This job has no photos or diagnostic files.",
+        unavailable ? "error" : "");
+    }
+    const evidenceButton = diagnosticButton("Load Job Photos and Files", loadEvidence);
+    const formActions = document.createElement("div");
+    formActions.className = "job-item__actions field--full";
+    const save = document.createElement("button");
+    save.className = "button button--primary button--small";
+    save.type = "submit";
+    save.textContent = "Save Entry";
+    const closeEditor = () => {
+      editorArea.replaceChildren();
+      openedEditor = null;
+    };
+    const cancel = diagnosticButton("Cancel", closeEditor);
+    formActions.append(save, cancel);
+
+    function syncType() {
+      const config = DIAGNOSTIC_TYPES[type.value];
+      changes.replaceChildren();
+      if (config.statuses) changes.append(createSelectField("Status / Result", "status",
+        existing?.status || config.statuses[0], config.statuses));
+      if (["hypothesis", "action"].includes(type.value)) {
+        changes.append(createSelectField("Priority", "priority", existing?.priority || "Normal",
+          ["Normal", "High", "Low"]));
+      }
+      changes.append(...(DIAGNOSTIC_FIELDS[type.value] || []).map(([key, label]) =>
+        createInputField(label, key, existing?.[key])));
+      if (type.value === "reset") {
+        const hint = document.createElement("p");
+        hint.className = "field--full";
+        hint.textContent = "A new reset marks open hypotheses in this scope as Needs review. Tests and prior entries stay in the log.";
+        changes.append(hint);
+      }
+      notes.querySelector("textarea").required = type.value === "reset";
+    }
+    type.addEventListener("change", syncType);
+    syncType();
+    form.append(typeField, segment, headline, date, technician, changes, notes,
+      evidenceButton, evidenceField, evidenceMessage, formActions);
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (saving) return;
+      const values = new FormData(form);
+      const read = (name) => String(values.get(name) || "").trim();
+      const entry = {
+        id: existing?.id || crypto.randomUUID(),
+        type: type.value,
+        segment: read("segment"),
+        title: read("title"),
+        date: read("date"),
+        technician: read("technician"),
+        notes: read("notes"),
+        status: read("status"),
+        priority: read("priority"),
+        evidence: values.getAll("evidence").map((id) => knownEvidence.get(id)).filter(Boolean),
+        ...Object.fromEntries((DIAGNOSTIC_FIELDS[type.value] || []).map(([key]) => [key, read(key)]))
+      };
+      if (!entry.title || !entry.technician || (entry.type === "reset" && !entry.notes)) {
+        setMessage(status, "Enter a title and technician. A diagnostic reset also needs a reason in Notes.", "error");
+        return;
+      }
+
+      saving = true;
+      save.disabled = cancel.disabled = true;
+      setMessage(status, "Saving diagnostic entry…");
+      try {
+        await saveEntries(applyDiagnosticEntry(job.diagnostic_log || [], entry, existing?.id));
+        closeEditor();
+        setMessage(status, "Diagnostic entry saved.", "success");
+      } catch (error) {
+        setMessage(status, `Unable to save diagnostic entry: ${error.message || "Please try again."}`, "error");
+      } finally {
+        saving = false;
+        save.disabled = cancel.disabled = false;
+      }
+    });
+    editorArea.replaceChildren(form);
+    headline.querySelector("input").focus();
+  }
+  scope.addEventListener("change", render);
+  render();
+  return section;
+}
+
 function createJobDetail(job) {
   const article = document.createElement("section");
   article.className = "job-detail-content";
@@ -3034,6 +3391,7 @@ function createJobDetail(job) {
     ...(editSection ? [editSection] : []),
     meta,
     detailSections,
+    createDiagnosticLog(job),
     photoSection,
     createDiagnosticSection(job),
     createCrewSection(job)
@@ -3131,7 +3489,7 @@ function renderWorkspaceJobList() {
 function renderWorkspaceJobs() {
   const counts = { work: 0, personal: 0, unfiled: 0 };
   for (const job of visibleJobs) counts[jobWorkspace(job)] += 1;
-  for (const tab of workspaceTabs.querySelectorAll("button[data-workspace]")) {
+  for (const tab of document.querySelectorAll(".workspace-tabs button[data-workspace]")) {
     const key = tab.dataset.workspace;
     tab.querySelector("span").textContent = counts[key];
     tab.setAttribute("aria-pressed", String(key === activeWorkspace));
@@ -3761,7 +4119,7 @@ if (refreshJobsButton) {
   refreshJobsButton.addEventListener("click", loadJobs);
 }
 
-workspaceTabs.addEventListener("click", (event) => {
+function selectWorkspace(event) {
   const tab = event.target.closest("button[data-workspace]");
   if (!tab) return;
   activeWorkspace = tab.dataset.workspace;
@@ -3771,7 +4129,10 @@ workspaceTabs.addEventListener("click", (event) => {
   jobDetailView.hidden = true;
   reportPreview.hidden = true;
   renderWorkspaceJobs();
-});
+}
+for (const tabList of workspaceTabs) {
+  tabList.addEventListener("click", selectWorkspace);
+}
 
 clearFolderFilter.addEventListener("click", () => openJobsBrowser());
 

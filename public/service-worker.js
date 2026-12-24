@@ -1,4 +1,4 @@
-const CACHE_NAME = "ironsolidsystems-v5";
+const CACHE_NAME = "ironsolidsystems-v6";
 const CORE_ASSETS = [
   "/",
   "/index.html",

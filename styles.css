@@ -1500,3 +1500,42 @@ textarea,
 .job-folder .job-summary-row {
   margin-top: 0.55rem;
 }
+
+#jobs-browser > .workspace-tabs {
+  margin-bottom: 0.75rem;
+}
+
+.diagnostic-log {
+  display: grid;
+  gap: 0.8rem;
+}
+
+.diagnostic-log summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.diagnostic-log__lists,
+.diagnostic-log__group,
+.diagnostic-log__entry {
+  display: grid;
+  gap: 0.6rem;
+}
+
+.diagnostic-log__entry,
+.diagnostic-log__editor {
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--note-bg);
+}
+
+.diagnostic-log__entry p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.diagnostic-log__entry > .button {
+  justify-self: start;
+}
