@@ -1395,3 +1395,24 @@ textarea,
     flex-direction: column;
   }
 }
+
+.segment-list,
+.segment-row {
+  margin-bottom: 0.75rem;
+}
+
+.segment-row {
+  padding: 0.75rem;
+  border: 1px solid currentColor;
+  border-radius: 0.5rem;
+}
+
+.segment-row summary,
+.form-subsection > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.segment-row .field {
+  margin-top: 0.75rem;
+}
