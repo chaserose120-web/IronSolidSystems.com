@@ -14,6 +14,10 @@ const dashboardJobs = document.getElementById("dashboard-jobs");
 const dashboardJobsMessage = document.getElementById("dashboard-jobs-message");
 const dashboardGreeting = document.getElementById("dashboard-greeting");
 const jobCount = document.getElementById("job-count");
+const workspaceTabs = document.getElementById("workspace-tabs");
+const workspaceFolders = document.getElementById("workspace-folders");
+const jobsBrowserTitle = document.getElementById("jobs-browser-title");
+const clearFolderFilter = document.getElementById("clear-folder-filter");
 const dashboardSection = document.getElementById("dashboard");
 const createJobSection = document.getElementById("create-job");
 const jobsListSection = document.getElementById("jobs-list");
@@ -112,6 +116,10 @@ const jobVehicleMilesWrapper = document.getElementById("field-vehicle-miles");
 let currentUser = null;
 let currentView = "main";
 let visibleJobs = [];
+let activeWorkspace = "work";
+let selectedFolderId = null;
+let workspaceChosen = false;
+let refreshCreateOrganization;
 let selectedJobId = null;
 let deferredInstallPrompt = null;
 let jobsLoadRequestId = 0;
@@ -139,6 +147,10 @@ const JOB_FIELDS_SELECT = [
   "cause",
   "correction",
   "quick_notes",
+  "job_workspace",
+  "machine_folder_id",
+  "machine_folder_name",
+  "machine_folder_identifier",
   "confirmation",
   "segments",
   "warranty",
@@ -636,7 +648,9 @@ function getJobSummary(job) {
   return truncateText(job.summary || job.complaint || job.segments?.[0]?.title || "");
 }
 
-function openJobsBrowser() {
+function openJobsBrowser(folderId = null) {
+  selectedFolderId = folderId;
+  renderWorkspaceJobList();
   jobsBrowser.hidden = false;
   jobDetailView.hidden = true;
   reportPreview.hidden = true;
@@ -911,6 +925,10 @@ function updateAuthUI(user) {
     jobDetailView.hidden = true;
     reportPreview.hidden = true;
     visibleJobs = [];
+    activeWorkspace = "work";
+    workspaceChosen = false;
+    selectedFolderId = null;
+    renderWorkspaceJobs();
     selectedJobId = null;
     jobCount.textContent = "0";
     setMessage(jobsMessage, "Sign in to load jobs.");
@@ -2351,17 +2369,122 @@ function readReportFields(form) {
   };
 }
 
+function jobWorkspace(job) {
+  if (!job.isOwner) return "work";
+  return job.job_workspace || "unfiled";
+}
+
+function folderTitle(folder) {
+  return folder.identifier ? `${folder.name} · ${folder.identifier}` : folder.name;
+}
+
+function groupWorkspaceJobs(jobs) {
+  const folders = new Map();
+  const unassigned = [];
+  for (const job of jobs) {
+    const id = job.machine_folder_id;
+    if (!id || !job.machine_folder_name) {
+      unassigned.push(job);
+      continue;
+    }
+    if (!folders.has(id)) {
+      folders.set(id, { id, name: job.machine_folder_name, identifier: job.machine_folder_identifier, jobs: [] });
+    }
+    folders.get(id).jobs.push(job);
+  }
+  return { folders: [...folders.values()], unassigned };
+}
+
+function setupJobOrganization(form, grid, job) {
+  const workspaceField = createSelectField("Workspace", "job_workspace",
+    job ? jobWorkspace(job) : "work", ["work", "personal", ...(job ? ["unfiled"] : [])]);
+  const workspace = workspaceField.querySelector("select");
+  for (const option of workspace.options) {
+    option.textContent = option.value[0].toUpperCase() + option.value.slice(1);
+  }
+
+  const folderField = createSelectField("Machine / Vehicle Folder", "machine_folder", "", []);
+  const folder = folderField.querySelector("select");
+  const nameField = createInputField("New Folder Name", "machine_folder_name");
+  const identifierField = createInputField("Serial Number, VIN, or Unit Number (Optional)", "machine_folder_identifier");
+  workspaceField.classList.add("field--full");
+  folderField.classList.add("field--full");
+  grid.prepend(workspaceField, folderField, nameField, identifierField);
+
+  let manuallySelected = false;
+  const updateNewFields = () => {
+    nameField.hidden = identifierField.hidden = folder.value !== "new";
+  };
+  const refresh = (selection = folder.value) => {
+    if (!job && !manuallySelected) workspace.value = activeWorkspace === "personal" ? "personal" : "work";
+    const ownJobs = visibleJobs.filter((entry) => entry.isOwner && jobWorkspace(entry) === workspace.value);
+    const { folders } = groupWorkspaceJobs(ownJobs);
+    folders.sort((left, right) => folderTitle(left).localeCompare(folderTitle(right)));
+    folder.replaceChildren(new Option("No folder", ""), ...folders.map((entry) =>
+      new Option(folderTitle(entry), entry.id)), new Option("Create a folder", "new"));
+    folderField.hidden = workspace.value === "unfiled";
+    folder.value = [...folder.options].some((option) => option.value === selection) && !folderField.hidden
+      ? selection : "";
+    updateNewFields();
+  };
+
+  workspace.addEventListener("change", () => {
+    manuallySelected = true;
+    refresh("");
+  });
+  folder.addEventListener("change", updateNewFields);
+  form.addEventListener("reset", () => {
+    manuallySelected = false;
+    queueMicrotask(() => refresh(""));
+  });
+  refresh(job?.machine_folder_id || "");
+  return refresh;
+}
+
+function readJobOrganization(formData, jobs) {
+  const workspace = formData.get("job_workspace");
+  if (!workspace) return {};
+  const placement = {
+    job_workspace: workspace === "unfiled" ? null : workspace,
+    machine_folder_id: null,
+    machine_folder_name: null,
+    machine_folder_identifier: null
+  };
+  const selection = formData.get("machine_folder");
+  if (!placement.job_workspace || !selection) return placement;
+
+  if (selection === "new") {
+    const name = formData.get("machine_folder_name").trim();
+    if (!name) throw new Error("Enter a name for the new machine or vehicle folder.");
+    placement.machine_folder_id = crypto.randomUUID();
+    placement.machine_folder_name = name;
+    placement.machine_folder_identifier = formData.get("machine_folder_identifier").trim() || null;
+    return placement;
+  }
+
+  const matchingJob = jobs.find((job) => job.isOwner && jobWorkspace(job) === workspace &&
+    job.machine_folder_id === selection);
+  if (!matchingJob) throw new Error("This folder is no longer available. Choose a different folder.");
+  placement.machine_folder_id = matchingJob.machine_folder_id;
+  placement.machine_folder_name = matchingJob.machine_folder_name;
+  placement.machine_folder_identifier = matchingJob.machine_folder_identifier;
+  return placement;
+}
+
 async function saveJobEdits(job, form, saveButton, statusMessage) {
+  const formData = new FormData(form);
   let reportFields;
+  let organization;
   try {
     reportFields = readReportFields(form);
+    organization = readJobOrganization(formData, visibleJobs);
   } catch (error) {
     setMessage(statusMessage, error.message, "error");
     return;
   }
-  const formData = new FormData(form);
   const payload = {
     ...reportFields,
+    ...organization,
     title: formData.get("title")?.toString().trim() || "",
     status: formData.get("status")?.toString().trim() || "",
     service_date: normalizeServiceDate(formData.get("service_date")),
@@ -2681,6 +2804,7 @@ function createEditSection(job) {
     "What test or result verified the repair?");
   quickNotesField.before(confirmationField);
   setupReportEditor(form, grid, [complaintField, causeField, correctionField, confirmationField], job);
+  if (job.isOwner) setupJobOrganization(form, grid, job);
 
   applyEditorIndustry();
   industryField?.addEventListener("change", applyEditorIndustry);
@@ -2932,22 +3056,98 @@ function openJobDetail(job) {
   jobDetailView.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
-function renderDashboardJobs(jobs) {
-  const activeJobs = jobs.filter((job) => job.status !== "Completed");
-  const completedJobs = jobs.filter((job) => job.status === "Completed");
-  const shortcuts = [...activeJobs, ...completedJobs].slice(0, 5);
-  dashboardJobs.replaceChildren(...shortcuts.map((job) => {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "dashboard-job";
-    const title = document.createElement("strong");
-    title.textContent = job.title || "Untitled job";
-    const details = document.createElement("span");
-    details.textContent = [job.machine, job.work_order, job.status].filter(Boolean).join(" · ");
-    button.append(title, details);
-    button.addEventListener("click", () => openJobDetail(job));
-    return button;
-  }));
+function createDashboardShortcut(label, detail, action) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "dashboard-job";
+  const title = document.createElement("strong");
+  title.textContent = label;
+  const details = document.createElement("span");
+  details.textContent = detail;
+  button.append(title, details);
+  button.addEventListener("click", action);
+  return button;
+}
+
+function renderDashboardJobs(jobs, folders) {
+  const foldersById = new Map(folders.map((folder) => [folder.id, folder]));
+  const seenFolders = new Set();
+  const shortcuts = [];
+  const prioritized = [...jobs.filter((job) => job.status !== "Completed"),
+    ...jobs.filter((job) => job.status === "Completed")];
+  for (const job of prioritized) {
+    const folder = foldersById.get(job.machine_folder_id);
+    if (folder && seenFolders.has(folder.id)) continue;
+
+    if (folder) seenFolders.add(folder.id);
+    const recent = folder?.jobs[0] || job;
+    const details = folder
+      ? `Latest: ${recent.title || "Untitled job"} · ${folder.jobs.length} jobs`
+      : [job.machine, job.work_order, job.status].filter(Boolean).join(" · ");
+    shortcuts.push(createDashboardShortcut(
+      folder ? folderTitle(folder) : job.title || "Untitled job",
+      details,
+      folder ? () => openJobsBrowser(folder.id) : () => openJobDetail(job)
+    ));
+    if (shortcuts.length === 5) break;
+  }
+  dashboardJobs.replaceChildren(...shortcuts);
+  setMessage(dashboardJobsMessage, shortcuts.length ? "" : "No recent jobs in this workspace.");
+}
+
+function createJobFolderSection(title, jobs, open = false) {
+  const section = document.createElement("details");
+  section.className = "job-folder";
+  section.open = open;
+  const summary = document.createElement("summary");
+  summary.textContent = `${title} · ${jobs.length} ${jobs.length === 1 ? "job" : "jobs"}`;
+  section.append(summary, ...jobs.map(createJobSummaryRow));
+  return section;
+}
+
+function renderWorkspaceJobList() {
+  const jobs = visibleJobs.filter((job) => jobWorkspace(job) === activeWorkspace);
+  const { folders, unassigned } = groupWorkspaceJobs(jobs);
+  const folder = folders.find((entry) => entry.id === selectedFolderId);
+  const workspaceLabel = activeWorkspace[0].toUpperCase() + activeWorkspace.slice(1);
+  jobsBrowserTitle.textContent = folder ? folderTitle(folder) : `All ${workspaceLabel} Jobs`;
+  clearFolderFilter.hidden = !folder;
+  if (folder) {
+    jobsSummaryList.replaceChildren(...folder.jobs.map(createJobSummaryRow));
+    return;
+  }
+  jobsSummaryList.replaceChildren(
+    ...folders.map((entry) => createJobFolderSection(folderTitle(entry), entry.jobs)),
+    ...(unassigned.length ? [createJobFolderSection("No Machine / Vehicle Folder", unassigned, true)] : [])
+  );
+  if (!jobs.length) {
+    const empty = document.createElement("p");
+    empty.className = "list-message";
+    empty.textContent = "No jobs in this workspace.";
+    jobsSummaryList.appendChild(empty);
+  }
+}
+
+function renderWorkspaceJobs() {
+  const counts = { work: 0, personal: 0, unfiled: 0 };
+  for (const job of visibleJobs) counts[jobWorkspace(job)] += 1;
+  for (const tab of workspaceTabs.querySelectorAll("button[data-workspace]")) {
+    const key = tab.dataset.workspace;
+    tab.querySelector("span").textContent = counts[key];
+    tab.setAttribute("aria-pressed", String(key === activeWorkspace));
+    tab.hidden = key === "unfiled" && counts.unfiled === 0 && key !== activeWorkspace;
+  }
+  const jobs = visibleJobs.filter((job) => jobWorkspace(job) === activeWorkspace);
+  const { folders } = groupWorkspaceJobs(jobs);
+  workspaceFolders.replaceChildren(...folders.map((folder) => createDashboardShortcut(
+    folderTitle(folder), `${folder.jobs.length} ${folder.jobs.length === 1 ? "job" : "jobs"}`,
+    () => openJobsBrowser(folder.id)
+  )));
+  renderDashboardJobs(jobs, folders);
+  renderWorkspaceJobList();
+  refreshCreateOrganization?.();
+  jobCount.textContent = String(visibleJobs.length);
+  setMessage(jobsMessage, `Showing ${jobs.length} ${jobs.length === 1 ? "job" : "jobs"} in ${activeWorkspace}.`);
 }
 
 function createJobSummaryRow(job) {
@@ -3123,9 +3323,8 @@ async function loadJobs() {
   }
 
   if (uniqueJobs.length === 0) {
-    jobCount.textContent = "0";
-    jobsSummaryList.innerHTML = "";
     visibleJobs = [];
+    renderWorkspaceJobs();
     setJobsLoadStatus("No jobs found yet. Create your first job or join a crew.");
     return;
   }
@@ -3164,22 +3363,12 @@ async function loadJobs() {
     return;
   }
 
-  jobsSummaryList.innerHTML = "";
   visibleJobs = uniqueJobs;
-  renderDashboardJobs(uniqueJobs);
-  setMessage(dashboardJobsMessage, "");
-  jobCount.textContent = String(uniqueJobs.length);
-  setMessage(
-    jobsMessage,
-    `Showing ${uniqueJobs.length} job${uniqueJobs.length === 1 ? "" : "s"}.`,
-    "success"
-  );
-
-  const fragment = document.createDocumentFragment();
-  uniqueJobs.forEach((job) => {
-    fragment.appendChild(createJobSummaryRow(job));
-  });
-  jobsSummaryList.replaceChildren(fragment);
+  if (!workspaceChosen && !uniqueJobs.some((job) => jobWorkspace(job) === activeWorkspace)) {
+    activeWorkspace = ["unfiled", "personal", "work"].find((workspace) =>
+      uniqueJobs.some((job) => jobWorkspace(job) === workspace)) || "work";
+  }
+  renderWorkspaceJobs();
 
   if (selectedJobId && !uniqueJobs.some((job) => job.id === selectedJobId)) {
     selectedJobId = null;
@@ -3354,9 +3543,12 @@ async function handleJobSubmit(event) {
     return;
   }
 
+  const formData = new FormData(jobForm);
   let reportFields;
+  let organization;
   try {
     reportFields = readReportFields(jobForm);
+    organization = readJobOrganization(formData, visibleJobs);
   } catch (error) {
     setMessage(formMessage, error.message, "error");
     return;
@@ -3366,9 +3558,9 @@ async function handleJobSubmit(event) {
   submitButton.disabled = true;
   submitButton.textContent = "Saving...";
 
-  const formData = new FormData(jobForm);
   const payload = {
     ...reportFields,
+    ...organization,
     user_id: currentUser.id,
     title: formData.get("title")?.toString().trim() || "",
     status: formData.get("status")?.toString().trim() || "",
@@ -3396,6 +3588,9 @@ async function handleJobSubmit(event) {
     return;
   }
 
+  activeWorkspace = organization.job_workspace || activeWorkspace;
+  workspaceChosen = true;
+  selectedFolderId = null;
   jobForm.reset();
 
   const statusField = jobForm.elements.namedItem("status");
@@ -3548,7 +3743,9 @@ if (signInForm) {
 
 if (jobForm) {
   const singleFields = REPORT_FIELDS.map(([key]) => jobForm.elements.namedItem(key).closest("label"));
-  setupReportEditor(jobForm, singleFields[0].parentElement, singleFields);
+  const grid = singleFields[0].parentElement;
+  setupReportEditor(jobForm, grid, singleFields);
+  refreshCreateOrganization = setupJobOrganization(jobForm, grid);
   jobForm.addEventListener("submit", handleJobSubmit);
 }
 
@@ -3563,6 +3760,20 @@ if (jobIndustrySelect instanceof HTMLSelectElement) {
 if (refreshJobsButton) {
   refreshJobsButton.addEventListener("click", loadJobs);
 }
+
+workspaceTabs.addEventListener("click", (event) => {
+  const tab = event.target.closest("button[data-workspace]");
+  if (!tab) return;
+  activeWorkspace = tab.dataset.workspace;
+  workspaceChosen = true;
+  selectedFolderId = null;
+  selectedJobId = null;
+  jobDetailView.hidden = true;
+  reportPreview.hidden = true;
+  renderWorkspaceJobs();
+});
+
+clearFolderFilter.addEventListener("click", () => openJobsBrowser());
 
 if (showAllJobsButton) {
   showAllJobsButton.addEventListener("click", () => {

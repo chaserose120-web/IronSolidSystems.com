@@ -1447,3 +1447,56 @@ textarea,
 .segment-row .field {
   margin-top: 0.75rem;
 }
+
+.workspace-panel {
+  display: grid;
+  gap: 0.85rem;
+  padding: 1rem;
+  margin-bottom: 1rem;
+}
+
+.workspace-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.workspace-tabs .button {
+  min-height: 44px;
+}
+
+.workspace-tabs [aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--note-bg);
+  font-weight: 700;
+}
+
+.workspace-tabs span {
+  margin-inline-start: 0.4rem;
+}
+
+.workspace-folders {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 0.6rem;
+}
+
+.workspace-folders:empty {
+  display: none;
+}
+
+.job-folder {
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.job-folder summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: 0.35rem;
+}
+
+.job-folder .job-summary-row {
+  margin-top: 0.55rem;
+}
