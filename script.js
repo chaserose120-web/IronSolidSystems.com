@@ -134,6 +134,9 @@ const JOB_FIELDS_SELECT = [
   "cause",
   "correction",
   "quick_notes",
+  "confirmation",
+  "segments",
+  "warranty",
   "created_at",
   "crew_code",
   "crew_enabled"
@@ -625,7 +628,7 @@ function truncateText(value, maxLength = 96) {
 }
 
 function getJobSummary(job) {
-  return truncateText(job.summary || job.complaint || "");
+  return truncateText(job.summary || job.complaint || job.segments?.[0]?.title || "");
 }
 
 function openJobsBrowser() {
@@ -1150,9 +1153,67 @@ function getJobSummaryMachineLabel(job) {
   return getJobFieldLabels(job.industry).machine;
 }
 
-function buildJobReport(job) {
+const REPORT_FIELDS = [
+  ["complaint", "Complaint", "What did the customer or operator report?"],
+  ["cause", "Cause", "What did the diagnosis show?"],
+  ["correction", "Correction", "What work was performed?"],
+  ["confirmation", "Confirmation", "What test or result verified the repair?"]
+];
+
+const WARRANTY_FIELDS = [
+  ["provider", "Warranty Provider"],
+  ["reference", "Claim / Authorization Reference"],
+  ["failed_part", "Failed Part / Component"],
+  ["failure_code", "Failure Code"],
+  ["program", "Service Program / Bulletin"],
+  ["notes", "Warranty Notes"]
+];
+
+function getReportEntries(report) {
+  return REPORT_FIELDS.map(([key, label]) => [label, report[key]]);
+}
+
+function getWarrantyEntries(warranty) {
+  return WARRANTY_FIELDS.map(([key, label]) => [label, warranty[key]])
+    .filter(([, value]) => value);
+}
+
+function createReportNotes(entries, title) {
+  const section = document.createElement("div");
+  section.className = "job-detail-three-c";
+  if (title) {
+    const heading = document.createElement("h6");
+    heading.textContent = title;
+    section.append(heading);
+  }
+  for (const [label, value] of entries) {
+    const note = document.createElement("div");
+    note.className = "job-detail-note";
+    const name = document.createElement("strong");
+    name.textContent = label;
+    const text = document.createElement("p");
+    text.textContent = formatReportValue(value);
+    note.append(name, text);
+    section.append(note);
+  }
+  return section;
+}
+
+function segmentLabel(segment) {
+  return `Segment ${segment.number} · ${segment.title}`;
+}
+
+function buildJobReport(job, selectedSegment) {
   const labels = getJobFieldLabels(job.industry);
   const usageItems = getJobUsageItems(job);
+
+  const segments = selectedSegment ? [selectedSegment] : job.segments || [];
+  const overview = getReportEntries(job);
+  const reportEntries = !selectedSegment && (!segments.length || overview.some(([, value]) => value))
+    ? [...(segments.length ? ["", "Work Order Overview"] : []),
+       ...overview.map(([label, value]) => `${label}: ${formatReportValue(value)}`)]
+    : [];
+  const warranty = job.warranty ? getWarrantyEntries(job.warranty) : [];
 
   return [
     "IronSolidSystems",
@@ -1166,30 +1227,43 @@ function buildJobReport(job) {
     `${labels.machine}: ${formatReportValue(job.machine)}`,
     `${labels.serial}: ${formatReportValue(job.serial)}`,
     ...usageItems.map(([label, value]) => `${label}: ${formatReportValue(value)}`),
-    `Complaint: ${formatReportValue(job.complaint)}`,
-    `Cause: ${formatReportValue(job.cause)}`,
-    `Correction: ${formatReportValue(job.correction)}`,
-    `Quick Notes (Torque Values, Parts, etc.): ${formatReportValue(job.quick_notes)}`,
+    ...(job.warranty ? ["", "Warranty", ...warranty.map(([label, value]) => `${label}: ${value}`)] : []),
+    ...reportEntries,
+    ...segments.flatMap((segment) => [
+      "",
+      segmentLabel(segment),
+      ...getReportEntries(segment).map(([label, value]) => `${label}: ${formatReportValue(value)}`)
+    ]),
+    ...(!selectedSegment ? [
+      `Quick Notes (Torque Values, Parts, etc.): ${formatReportValue(job.quick_notes)}`
+    ] : []),
     `Created Date: ${formatCreatedAt(job.created_at)}`
   ].join("\n");
 }
 
-function showReportPreview(job) {
-  const reportText = buildJobReport(job);
-  reportPreviewTitle.textContent = `Copy Ready Report: ${job.title || "Untitled job"}`;
+function showReportPreview(job, segment) {
+  const reportText = buildJobReport(job, segment);
+  reportPreviewTitle.textContent = segment
+    ? `Copy Ready Report: ${segmentLabel(segment)}`
+    : `Copy Ready Report: ${job.title || "Untitled job"}`;
+  const copyButton = document.getElementById("copy-preview-report");
+  copyButton.textContent = segment ? `Copy Segment ${segment.number} Report` : "Copy Report";
+  copyButton.onclick = () => copyReport(job, segment, copyButton);
   reportPreviewContent.textContent = reportText;
   reportPreview.hidden = false;
   reportPreview.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
-async function copyReport(job) {
-  const reportText = buildJobReport(job);
+async function copyReport(job, segment, button) {
+  const reportText = buildJobReport(job, segment);
 
   try {
     await navigator.clipboard.writeText(reportText);
     setMessage(jobsMessage, "Copied to clipboard.", "success");
+    if (button) button.textContent = "Copied to clipboard";
   } catch {
     setMessage(jobsMessage, "Unable to copy report to clipboard.", "error");
+    if (button) button.textContent = "Copy failed. Retry";
   }
 }
 
@@ -2022,9 +2096,158 @@ function createTextareaField(labelText, name, value = "", rows = 5, placeholder 
   return label;
 }
 
+function setupReportEditor(form, grid, singleFields, job = {}) {
+  const modeField = createSelectField("Report Type", "report_type",
+    job.segments?.length ? "Segmented Work Order" : "Single Report",
+    ["Single Report", "Segmented Work Order"]);
+  modeField.classList.add("field--full");
+  grid.insertBefore(modeField, singleFields[0]);
+  const mode = modeField.querySelector("select");
+
+  const overview = document.createElement("details");
+  overview.className = "form-subsection field--full";
+  const overviewSummary = document.createElement("summary");
+  overviewSummary.textContent = "Work Order Overview (Optional)";
+  overview.append(overviewSummary);
+  grid.insertBefore(overview, singleFields[0]);
+
+  const segmentSection = document.createElement("section");
+  segmentSection.className = "form-subsection field--full";
+  const segmentList = document.createElement("div");
+  segmentList.className = "segment-list";
+  const addButton = document.createElement("button");
+  addButton.type = "button";
+  addButton.className = "button button--secondary button--small";
+  addButton.textContent = "Add Segment";
+  segmentSection.append(segmentList, addButton);
+  grid.insertBefore(segmentSection, overview);
+
+  function addSegment(segment = {}) {
+    const row = document.createElement("details");
+    row.className = "segment-row";
+    const summary = document.createElement("summary");
+    const numberField = createInputField("Segment Number", "segment_number", segment.number);
+    const nameField = createInputField("Segment Name", "segment_title", segment.title);
+    const number = numberField.querySelector("input");
+    const title = nameField.querySelector("input");
+    if (!number.value) {
+      const used = Array.from(segmentList.querySelectorAll('[name="segment_number"]'),
+        (input) => Number(input.value));
+      number.value = String(Math.max(0, ...used.filter(Number.isFinite)) + 1).padStart(2, "0");
+    }
+    const updateSummary = () => {
+      summary.textContent = segmentLabel({ number: number.value.trim(), title: title.value.trim() || "Untitled" });
+    };
+    updateSummary();
+    number.addEventListener("input", updateSummary);
+    title.addEventListener("input", updateSummary);
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "button button--ghost button--small";
+    remove.textContent = "Remove Segment";
+    remove.addEventListener("click", () => {
+      const hasContent = Array.from(row.querySelectorAll('textarea, [name="segment_title"]'))
+        .some((field) => field.value.trim());
+      if (hasContent && !window.confirm("Remove this segment and its report from the draft?")) return;
+      row.remove();
+    });
+    row.append(summary, numberField, nameField,
+      ...REPORT_FIELDS.map(([key, label, placeholder]) =>
+        createTextareaField(label, `segment_${key}`, segment[key], 4, placeholder)),
+      remove);
+    segmentList.append(row);
+    return row;
+  }
+
+  addButton.addEventListener("click", () => {
+    const row = addSegment();
+    row.open = true;
+    row.querySelector('[name="segment_title"]').focus();
+  });
+  (job.segments || []).forEach((segment) => addSegment(segment));
+
+  const warrantyField = createSelectField("Warranty", "warranty_type",
+    job.warranty ? "Warranty Job" : "Standard Job", ["Standard Job", "Warranty Job"]);
+  warrantyField.classList.add("field--full");
+  const warrantyType = warrantyField.querySelector("select");
+  const warrantySection = document.createElement("section");
+  warrantySection.className = "form-subsection field--full";
+  warrantySection.append(...WARRANTY_FIELDS.map(([key, label]) => key === "notes"
+    ? createTextareaField(label, `warranty_${key}`, job.warranty?.[key], 3)
+    : createInputField(label, `warranty_${key}`, job.warranty?.[key])));
+  grid.insertBefore(warrantyField, modeField.nextSibling);
+  grid.insertBefore(warrantySection, warrantyField.nextSibling);
+
+  const syncMode = () => {
+    const segmented = mode.value === "Segmented Work Order";
+    segmentSection.hidden = !segmented;
+    overview.hidden = !segmented;
+    if (segmented) {
+      overview.append(...singleFields);
+      if (!segmentList.children.length) addSegment().open = true;
+    } else {
+      overview.after(...singleFields);
+    }
+    warrantySection.hidden = warrantyType.value !== "Warranty Job";
+  };
+  mode.addEventListener("change", () => {
+    if (job.segments?.length && mode.value === "Single Report"
+      && !window.confirm("Switch to a single report? Saving will remove the existing segment reports.")) {
+      mode.value = "Segmented Work Order";
+    }
+    syncMode();
+  });
+  warrantyType.addEventListener("change", () => {
+    if (job.warranty && warrantyType.value === "Standard Job"
+      && !window.confirm("Switch to a standard job? Saving will remove the existing warranty details.")) {
+      warrantyType.value = "Warranty Job";
+    }
+    syncMode();
+  });
+  form.addEventListener("reset", () => {
+    segmentList.replaceChildren();
+    queueMicrotask(syncMode);
+  });
+  syncMode();
+}
+
+function readReportFields(form) {
+  const formData = new FormData(form);
+  const segments = [];
+  const seen = new Set();
+  if (formData.get("report_type") === "Segmented Work Order") {
+    for (const row of form.querySelectorAll(".segment-row")) {
+      const read = (name) => row.querySelector(`[name="segment_${name}"]`).value.trim();
+      const number = read("number");
+      const title = read("title");
+      if (!number || !title) throw new Error("Enter a number and name for each segment.");
+      const identifier = number.replace(/^0+(?=\d)/, "").toLowerCase();
+      if (seen.has(identifier)) throw new Error(`Segment ${number} is already used on this work order.`);
+      seen.add(identifier);
+      segments.push({ number, title, ...Object.fromEntries(REPORT_FIELDS.map(([key]) => [key, read(key)])) });
+    }
+    if (!segments.length) throw new Error("Add at least one segment to the work order.");
+  }
+  return {
+    confirmation: formData.get("confirmation")?.trim() || "",
+    segments,
+    warranty: formData.get("warranty_type") === "Warranty Job"
+      ? Object.fromEntries(WARRANTY_FIELDS.map(([key]) => [key, formData.get(`warranty_${key}`).trim()]))
+      : null
+  };
+}
+
 async function saveJobEdits(job, form, saveButton, statusMessage) {
+  let reportFields;
+  try {
+    reportFields = readReportFields(form);
+  } catch (error) {
+    setMessage(statusMessage, error.message, "error");
+    return;
+  }
   const formData = new FormData(form);
   const payload = {
+    ...reportFields,
     title: formData.get("title")?.toString().trim() || "",
     status: formData.get("status")?.toString().trim() || "",
     service_date: normalizeServiceDate(formData.get("service_date")),
@@ -2340,6 +2563,11 @@ function createEditSection(job) {
     });
   };
 
+  const confirmationField = createTextareaField("Confirmation", "confirmation", job.confirmation, 6,
+    "What test or result verified the repair?");
+  quickNotesField.before(confirmationField);
+  setupReportEditor(form, grid, [complaintField, causeField, correctionField, confirmationField], job);
+
   applyEditorIndustry();
   industryField?.addEventListener("change", applyEditorIndustry);
 
@@ -2457,27 +2685,36 @@ function createJobDetail(job) {
     createMetaItem("Customer", job.customer || "Not provided")
   );
 
-  const threeCSection = document.createElement("section");
-  threeCSection.className = "job-detail-section";
-  const threeCTitle = document.createElement("h6");
-  threeCTitle.textContent = "Complaint, Cause, and Correction";
-  const threeCContent = document.createElement("div");
-  threeCContent.className = "job-detail-three-c";
-  [
-    ["Complaint", job.complaint],
-    ["Cause", job.cause],
-    ["Correction", job.correction]
-  ].forEach(([label, value]) => {
-    const note = document.createElement("div");
-    note.className = "job-detail-note";
-    const strong = document.createElement("strong");
-    strong.textContent = label;
-    const text = document.createElement("p");
-    text.textContent = formatReportValue(value);
-    note.append(strong, text);
-    threeCContent.appendChild(note);
-  });
-  threeCSection.append(threeCTitle, threeCContent);
+  detailSections.append(detailsSection);
+  const reportEntries = getReportEntries(job);
+  const segments = job.segments || [];
+  if (segments.length) {
+    const segmentsSection = document.createElement("section");
+    segmentsSection.className = "job-detail-section";
+    const heading = document.createElement("h6");
+    heading.textContent = "Work Order Segments";
+    segmentsSection.append(heading);
+    segments.forEach((segment) => {
+      const row = document.createElement("details");
+      row.className = "segment-row";
+      const summary = document.createElement("summary");
+      summary.textContent = segmentLabel(segment);
+      const viewButton = document.createElement("button");
+      viewButton.type = "button";
+      viewButton.className = "button button--secondary button--small";
+      viewButton.textContent = "View Segment Report";
+      viewButton.addEventListener("click", () => showReportPreview(job, segment));
+      row.append(summary, createReportNotes(getReportEntries(segment)), viewButton);
+      segmentsSection.append(row);
+    });
+    detailsSection.after(segmentsSection);
+  }
+  if (!segments.length || reportEntries.some(([, value]) => value)) {
+    detailsSection.append(createReportNotes(reportEntries, segments.length ? "Work Order Overview" : "4 Cs"));
+  }
+  if (job.warranty) {
+    detailsSection.append(createReportNotes(getWarrantyEntries(job.warranty), "Warranty"));
+  }
 
   const quickNotesSection = document.createElement("section");
   quickNotesSection.className = "job-detail-section";
@@ -2493,7 +2730,7 @@ function createJobDetail(job) {
   quickNotesContent.appendChild(quickNotesNote);
   quickNotesSection.append(quickNotesTitle, quickNotesContent);
 
-  detailSections.append(detailsSection, threeCSection, quickNotesSection);
+  detailSections.append(quickNotesSection);
 
   const actions = document.createElement("div");
   actions.className = "job-item__actions";
@@ -3003,12 +3240,21 @@ async function handleJobSubmit(event) {
     return;
   }
 
+  let reportFields;
+  try {
+    reportFields = readReportFields(jobForm);
+  } catch (error) {
+    setMessage(formMessage, error.message, "error");
+    return;
+  }
+
   setMessage(formMessage, "Saving job...");
   submitButton.disabled = true;
   submitButton.textContent = "Saving...";
 
   const formData = new FormData(jobForm);
   const payload = {
+    ...reportFields,
     user_id: currentUser.id,
     title: formData.get("title")?.toString().trim() || "",
     status: formData.get("status")?.toString().trim() || "",
@@ -3187,6 +3433,8 @@ if (signInForm) {
 }
 
 if (jobForm) {
+  const singleFields = REPORT_FIELDS.map(([key]) => jobForm.elements.namedItem(key).closest("label"));
+  setupReportEditor(jobForm, singleFields[0].parentElement, singleFields);
   jobForm.addEventListener("submit", handleJobSubmit);
 }
 
