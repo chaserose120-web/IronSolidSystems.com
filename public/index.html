@@ -357,7 +357,7 @@
               </article>
             </div>
             <section class="panel workspace-panel" aria-label="Job workspace">
-              <div class="workspace-tabs" role="group" aria-label="Filter jobs by workspace" id="workspace-tabs">
+              <div class="workspace-tabs" role="group" aria-label="Filter jobs by workspace">
                 <button type="button" class="button button--ghost button--small" data-workspace="work" aria-pressed="true">Work <span>0</span></button>
                 <button type="button" class="button button--ghost button--small" data-workspace="personal" aria-pressed="false">Personal <span>0</span></button>
                 <button type="button" class="button button--ghost button--small" data-workspace="unfiled" aria-pressed="false" hidden>Unfiled <span>0</span></button>
@@ -604,6 +604,11 @@
                   </button>
                 </div>
 
+                <div class="workspace-tabs" role="group" aria-label="Filter all jobs by workspace">
+                  <button type="button" class="button button--ghost button--small" data-workspace="work" aria-pressed="true">Work <span>0</span></button>
+                  <button type="button" class="button button--ghost button--small" data-workspace="personal" aria-pressed="false">Personal <span>0</span></button>
+                  <button type="button" class="button button--ghost button--small" data-workspace="unfiled" aria-pressed="false" hidden>Unfiled <span>0</span></button>
+                </div>
                 <div class="jobs-summary-list" id="jobs-summary-list" aria-live="polite"></div>
 
                 <section class="job-detail-view" id="job-detail-view" hidden>
