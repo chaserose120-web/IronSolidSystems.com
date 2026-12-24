@@ -77,9 +77,14 @@ const joinCrewRoleSelect = document.getElementById("join-crew-role");
 const joinCrewMessage = document.getElementById("join-crew-message");
 const joinCrewButton = document.getElementById("join-crew-button");
 const photoModal = document.getElementById("photo-modal");
-const photoModalBackdrop = document.getElementById("photo-modal-backdrop");
 const photoModalImage = document.getElementById("photo-modal-image");
 const closePhotoModalButton = document.getElementById("close-photo-modal");
+const photoModalDescription = document.getElementById("photo-modal-description");
+const photoPosition = document.getElementById("photo-position");
+const previousPhotoButton = document.getElementById("previous-photo");
+const nextPhotoButton = document.getElementById("next-photo");
+let previewPhotos = [];
+let previewPhotoIndex = 0;
 
 const jobIndustrySelect = jobForm?.elements.namedItem("industry");
 const jobTitleField = jobForm?.elements.namedItem("title");
@@ -646,14 +651,27 @@ function closeJobsBrowser() {
   selectedJobId = null;
 }
 
-function openPhotoModal(url) {
-  photoModalImage.src = url;
-  photoModal.hidden = false;
+function showPreviewPhoto(index) {
+  const photo = previewPhotos[index];
+  if (!photo) return;
+
+  previewPhotoIndex = index;
+  photoModalImage.src = photo.signed_url;
+  photoModalImage.alt = photo.description || "Job photo preview";
+  photoModalDescription.textContent = photo.description || "";
+  photoModalDescription.hidden = !photo.description;
+  photoPosition.textContent = `${index + 1} of ${previewPhotos.length}`;
+  const focused = document.activeElement;
+  previousPhotoButton.disabled = index === 0;
+  nextPhotoButton.disabled = index === previewPhotos.length - 1;
+  if (focused === previousPhotoButton && previousPhotoButton.disabled) nextPhotoButton.focus();
+  if (focused === nextPhotoButton && nextPhotoButton.disabled) previousPhotoButton.focus();
 }
 
-function closePhotoModal() {
-  photoModal.hidden = true;
-  photoModalImage.removeAttribute("src");
+function openPhotoModal(photos, index) {
+  previewPhotos = photos;
+  showPreviewPhoto(index);
+  photoModal.showModal();
 }
 
 function setMainView(view) {
@@ -1438,7 +1456,94 @@ async function fetchDiagnosticFiles(jobId) {
   return createSignedDiagnosticUrls(data || []);
 }
 
-function renderPhotoGallery(job, photos, galleryGrid, searchValue = "") {
+function createPhotoDescriptionEditor(photo, description, thumb) {
+  const editor = document.createElement("form");
+  editor.className = "photo-card__editor";
+  editor.hidden = true;
+  const field = createInputField("Description", "photo_description", photo.description || "",
+    "text", "What does this photo show?");
+  const input = field.querySelector("input");
+
+  const save = document.createElement("button");
+  save.className = "button button--secondary button--small";
+  save.type = "submit";
+  save.textContent = "Save Description";
+
+  const cancel = document.createElement("button");
+  cancel.className = "button button--ghost button--small";
+  cancel.type = "button";
+  cancel.textContent = "Cancel";
+
+  const message = document.createElement("p");
+  message.className = "form-message";
+  message.setAttribute("role", "status");
+
+  const toggle = document.createElement("button");
+  toggle.className = "button button--secondary button--small";
+  toggle.type = "button";
+  toggle.setAttribute("aria-expanded", "false");
+  toggle.textContent = photo.description ? "Edit Description" : "Add Description";
+
+  const closeEditor = () => {
+    editor.hidden = true;
+    toggle.setAttribute("aria-expanded", "false");
+    toggle.focus();
+  };
+
+  toggle.addEventListener("click", () => {
+    if (!editor.hidden) {
+      closeEditor();
+      return;
+    }
+    editor.hidden = false;
+    toggle.setAttribute("aria-expanded", "true");
+    input.value = photo.description || "";
+    setMessage(message, "");
+    input.focus();
+  });
+
+  cancel.addEventListener("click", closeEditor);
+  editor.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const caption = input.value.trim();
+    save.disabled = true;
+    cancel.disabled = true;
+    toggle.disabled = true;
+    input.disabled = true;
+    setMessage(message, "Saving description…");
+
+    try {
+      const { data, error } = await supabaseClient.rpc("save_job_photo_description", {
+        p_photo_id: String(photo.id),
+        p_description: caption
+      });
+      if (error) throw error;
+      if (data !== true) throw new Error("This photo could not be updated with your current access.");
+
+      photo.description = caption;
+      thumb.alt = caption || "Job photo";
+      description.textContent = caption || "No description provided.";
+      toggle.textContent = caption ? "Edit Description" : "Add Description";
+      toggle.disabled = false;
+      closeEditor();
+      setMessage(message, "Description saved.", "success");
+    } catch (error) {
+      setMessage(message, `Unable to save description: ${error.message || "Please try again."}`, "error");
+    } finally {
+      save.disabled = false;
+      cancel.disabled = false;
+      toggle.disabled = false;
+      input.disabled = false;
+    }
+  });
+  const buttons = document.createElement("div");
+  buttons.className = "photo-card__actions";
+  buttons.append(save, cancel);
+  editor.append(field, buttons);
+  return { toggle, editor, message };
+}
+
+function renderPhotoGallery(job, photos, galleryGrid, searchValue, onDeleted) {
   galleryGrid.innerHTML = "";
 
   const filteredPhotos = photos.filter((photo) => {
@@ -1456,6 +1561,7 @@ function renderPhotoGallery(job, photos, galleryGrid, searchValue = "") {
     return;
   }
 
+  const viewablePhotos = filteredPhotos.filter((photo) => photo.signed_url);
   const fragment = document.createDocumentFragment();
   filteredPhotos.forEach((photo) => {
     const card = document.createElement("article");
@@ -1465,9 +1571,14 @@ function renderPhotoGallery(job, photos, galleryGrid, searchValue = "") {
     thumb.className = "photo-card__thumb";
     thumb.src = photo.signed_url;
     thumb.alt = photo.description || "Job photo";
-    thumb.addEventListener("click", () => {
-      openPhotoModal(photo.signed_url);
+    const previewButton = document.createElement("button");
+    previewButton.className = "photo-card__preview";
+    previewButton.type = "button";
+    previewButton.disabled = !photo.signed_url;
+    previewButton.addEventListener("click", () => {
+      openPhotoModal(viewablePhotos, viewablePhotos.indexOf(photo));
     });
+    previewButton.appendChild(thumb);
 
     const description = document.createElement("p");
     description.className = "photo-card__description";
@@ -1477,7 +1588,7 @@ function renderPhotoGallery(job, photos, galleryGrid, searchValue = "") {
     uploadedDate.className = "photo-card__date";
     uploadedDate.textContent = `Uploaded ${formatCreatedAt(photo.created_at)}`;
 
-    card.append(thumb, description, uploadedDate);
+    card.append(previewButton, description, uploadedDate);
 
     if (canDeletePhoto(job, photo)) {
       const actions = document.createElement("div");
@@ -1513,12 +1624,12 @@ function renderPhotoGallery(job, photos, galleryGrid, searchValue = "") {
         }
 
         setMessage(jobsMessage, "Photo deleted successfully.", "success");
-        const refreshedPhotos = await fetchJobPhotos(job.id);
-        renderPhotoGallery(job, refreshedPhotos, galleryGrid, searchValue);
+        onDeleted(photo.id);
       });
 
-      actions.appendChild(deleteButton);
-      card.appendChild(actions);
+      const { toggle, editor, message } = createPhotoDescriptionEditor(photo, description, thumb);
+      actions.append(toggle, deleteButton);
+      card.append(actions, editor, message);
     }
 
     fragment.appendChild(card);
@@ -1570,16 +1681,7 @@ function createPhotoSection(job) {
     fileInput.multiple = true;
     fileField.append(fileLabel, fileInput);
 
-    const descriptionField = document.createElement("label");
-    descriptionField.className = "field";
-    const descriptionLabel = document.createElement("span");
-    descriptionLabel.textContent = "Description";
-    const descriptionInput = document.createElement("input");
-    descriptionInput.type = "text";
-    descriptionInput.placeholder = "Applies to selected photos";
-    descriptionField.append(descriptionLabel, descriptionInput);
-
-    uploadGrid.append(helperText, fileField, descriptionField);
+    uploadGrid.append(helperText, fileField);
     dropbox.append(uploadGrid);
 
     const uploadActions = document.createElement("div");
@@ -1622,7 +1724,6 @@ function createPhotoSection(job) {
 
     uploadButton.addEventListener("click", async () => {
       const files = [...pendingPhotos];
-      const description = descriptionInput.value.trim();
 
       if (files.length === 0) {
         setMessage(uploadMessage, "Select one or more photos to upload.", "error");
@@ -1645,7 +1746,6 @@ function createPhotoSection(job) {
       uploadButton.disabled = true;
       uploadButton.textContent = "Uploading...";
       fileInput.disabled = true;
-      descriptionInput.disabled = true;
 
       try {
         for (let index = 0; index < files.length; index += 1) {
@@ -1672,7 +1772,7 @@ function createPhotoSection(job) {
             job_id: job.id,
             image_url: "",
             file_path: filePath,
-            description,
+            description: "",
             uploaded_by: currentUser.id
           });
 
@@ -1693,7 +1793,6 @@ function createPhotoSection(job) {
           pendingPhotos.shift();
         }
 
-        descriptionInput.value = "";
         setMessage(uploadMessage, `${files.length} photo${files.length === 1 ? "" : "s"} uploaded successfully.`, "success");
       } catch (error) {
         console.error("Photo upload error", error);
@@ -1704,12 +1803,11 @@ function createPhotoSection(job) {
       } finally {
         fileInput.value = "";
         fileInput.disabled = false;
-        descriptionInput.disabled = false;
         uploadButton.textContent = "Upload Photos";
         renderPhotoQueue();
         if (pendingPhotos.length < files.length) {
-          const refreshedPhotos = await fetchJobPhotos(job.id);
-          renderPhotoGallery(job, refreshedPhotos, galleryGridBody, searchInput.value);
+          searchInput.value = "";
+          await refreshGallery();
         }
       }
     });
@@ -1739,21 +1837,37 @@ function createPhotoSection(job) {
   gallery.append(toolbar, galleryMessage, galleryGridBody);
 
   let cachedPhotos = [];
+  let galleryRequest = 0;
 
-  searchInput.addEventListener("input", () => {
-    renderPhotoGallery(job, cachedPhotos, galleryGridBody, searchInput.value);
-  });
+  function updateGalleryMessage() {
+    const count = cachedPhotos.length;
+    setMessage(galleryMessage, `${count} photo${count === 1 ? "" : "s"} loaded.`, count ? "success" : "");
+  }
 
-  fetchJobPhotos(job.id)
-    .then((photos) => {
-      cachedPhotos = photos;
-      setMessage(galleryMessage, `${photos.length} photo${photos.length === 1 ? "" : "s"} loaded.`, photos.length ? "success" : "");
-      renderPhotoGallery(job, photos, galleryGridBody, "");
-    })
-    .catch((error) => {
-      const message = error instanceof Error ? error.message : "Unable to load photos.";
-      setMessage(galleryMessage, `Unable to load photos: ${message}`, "error");
+  function renderGallery() {
+    renderPhotoGallery(job, cachedPhotos, galleryGridBody, searchInput.value, (photoId) => {
+      cachedPhotos = cachedPhotos.filter((photo) => photo.id !== photoId);
+      updateGalleryMessage();
+      renderGallery();
     });
+  }
+
+  async function refreshGallery() {
+    const request = ++galleryRequest;
+    try {
+      const photos = await fetchJobPhotos(job.id);
+      if (request !== galleryRequest) return;
+      cachedPhotos = photos;
+      updateGalleryMessage();
+      renderGallery();
+    } catch (error) {
+      if (request !== galleryRequest) return;
+      setMessage(galleryMessage, `Unable to load photos: ${error.message || "Please try again."}`, "error");
+    }
+  }
+
+  searchInput.addEventListener("input", renderGallery);
+  refreshGallery();
 
   wrapper.append(dropbox, gallery);
   return wrapper;
@@ -3477,13 +3591,30 @@ if (closeReportPreviewButton) {
   });
 }
 
-if (closePhotoModalButton) {
-  closePhotoModalButton.addEventListener("click", closePhotoModal);
-}
+closePhotoModalButton.addEventListener("click", () => photoModal.close());
+previousPhotoButton.addEventListener("click", () => showPreviewPhoto(previewPhotoIndex - 1));
+nextPhotoButton.addEventListener("click", () => showPreviewPhoto(previewPhotoIndex + 1));
 
-if (photoModalBackdrop) {
-  photoModalBackdrop.addEventListener("click", closePhotoModal);
-}
+photoModal.addEventListener("keydown", (event) => {
+  const offset = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+  if (!offset) return;
+  event.preventDefault();
+  showPreviewPhoto(previewPhotoIndex + offset);
+});
+
+photoModal.addEventListener("click", (event) => {
+  if (event.target !== photoModal) return;
+  const bounds = photoModal.getBoundingClientRect();
+  if (event.clientX < bounds.left || event.clientX > bounds.right
+    || event.clientY < bounds.top || event.clientY > bounds.bottom) {
+    photoModal.close();
+  }
+});
+
+photoModal.addEventListener("close", () => {
+  previewPhotos = [];
+  photoModalImage.removeAttribute("src");
+});
 
 if (signUpButton) {
   signUpButton.addEventListener("click", signUpUser);
