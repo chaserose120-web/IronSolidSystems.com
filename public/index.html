@@ -356,6 +356,14 @@
                 <strong class="metric-card__value" id="job-count">0</strong>
               </article>
             </div>
+            <section class="panel workspace-panel" aria-label="Job workspace">
+              <div class="workspace-tabs" role="group" aria-label="Filter jobs by workspace" id="workspace-tabs">
+                <button type="button" class="button button--ghost button--small" data-workspace="work" aria-pressed="true">Work <span>0</span></button>
+                <button type="button" class="button button--ghost button--small" data-workspace="personal" aria-pressed="false">Personal <span>0</span></button>
+                <button type="button" class="button button--ghost button--small" data-workspace="unfiled" aria-pressed="false" hidden>Unfiled <span>0</span></button>
+              </div>
+              <div class="workspace-folders" id="workspace-folders" aria-label="Machine and vehicle folders"></div>
+            </section>
             <section class="panel dashboard-jobs" aria-labelledby="dashboard-jobs-heading">
               <h3 id="dashboard-jobs-heading">Recent jobs</h3>
               <p id="dashboard-jobs-message" role="status"></p>
@@ -583,7 +591,10 @@
 
               <section class="jobs-browser" id="jobs-browser" hidden>
                 <div class="panel__header">
-                  <h4>All Jobs</h4>
+                  <h4 id="jobs-browser-title">All Jobs</h4>
+                  <button class="button button--ghost button--small" type="button" id="clear-folder-filter" hidden>
+                    Show All Jobs in Workspace
+                  </button>
                   <button
                     class="button button--ghost button--small"
                     type="button"
